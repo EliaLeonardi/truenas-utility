@@ -1,1 +1,4 @@
 .nas_secret
+/telegram_bot/shutdown-tapo_timer/tapo_env
+/telegram_bot/run
+
