@@ -2,4 +2,5 @@
 /telegram_bot/shutdown-tapo_timer/tapo_env
 /telegram_bot/run
 /telegram_bot/inactivity_shutdown/log
-
+/check_jellyfin_streams/check_jellyfin_streams.log
+/check_jellyfin_streams/jellyfin_stream_count.txt
