@@ -32,7 +32,6 @@ the scripts rather than discovered automatically.
     │   ├── shell.sh                    # Confirmed, privileged command session
     │   ├── speedtest.sh                # Ookla speed test
     │   ├── system.sh                   # Ping, reboot, shutdown commands
-    │   ├── tapo.sh                     # Tapo countdown command
     │   └── torrent.sh                  # qBittorrent status and controls
     ├── inactivity_shutdown/
     │   └── inactivity-shutdown.sh     # Activity checks and shutdown workflow
@@ -175,7 +174,6 @@ Supported commands:
 | `/appsupdate` | Review available application updates and ask for confirmation before installing. |
 | `/torrentstatus` | Browse, pause/start, reprioritize, or remove qBittorrent torrents. Removing torrent data requires explicit confirmation. |
 | `/speedtest` | Run Ookla Speedtest and report the result. |
-| `/tapotimer` | Schedule the Tapo device to turn off after the configured delay. |
 | `/renewcert` | Ask for confirmation before forcing certificate renewal. |
 | `/inactivityshutdown` | Start the inactivity shutdown workflow. |
 | `/shell` | Open a privileged command session with password check and confirmation. |

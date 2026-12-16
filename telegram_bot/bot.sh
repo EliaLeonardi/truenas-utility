@@ -56,7 +56,6 @@ handle_update() {
             /torrentstatus*)      torrent_command ;;
             /appsupdate*) apps_update_command ;;
             /apps*)               apps_command ;;
-            /tapotimer*)          tapo_timer_command ;;
             /renewcert*)          certificate_command ;;
             /speedtest*)          speedtest_command ;;
             /ping*)               system_ping ;;
