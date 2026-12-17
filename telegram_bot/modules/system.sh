@@ -26,5 +26,5 @@ system_shutdown() {
 }
 
 system_inactivity_shutdown() {
-    sudo "$SCRIPTS_DIR/telegram_bot/inactivity_shutdown/inactivity-shutdown.sh" 9999999999
+    sudo "$SCRIPTS_DIR/telegram_bot/inactivity_shutdown/inactivity-shutdown.sh" 0 --force
 }

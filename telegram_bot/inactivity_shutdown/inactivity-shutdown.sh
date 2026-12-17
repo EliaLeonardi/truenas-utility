@@ -19,6 +19,13 @@ CALLBACK_ACTIVE_FILE="$RUN_DIR/inactivity_shutdown_active"
 
 ### CONFIG ###
 SLEEP_PACKETS="$1"
+FORCE_COUNTDOWN=false
+if [[ "${2:-}" == "--force" ]]; then
+    FORCE_COUNTDOWN=true
+elif [[ -n "${2:-}" ]]; then
+    echo "Invalid inactivity shutdown mode: $2" >&2
+    exit 1
+fi
 HOSTNAME="$(hostname -s)"
 CHAT_ID=${CHAT_ID:-${ALLOWED_USER_ID[0]}}
 CHAT_ID=${CHAT_ID%%,*}
@@ -191,8 +198,14 @@ if [[ $(echo "$SMART_JOBS" | jq 'length') -gt 0 ]]; then
 fi
 
 # --- CHECK PREVIOUS STATS ---
-if [[ -f "$stats_file" ]]; then
-    read -r p_rx p_tx p_msg_id < "$stats_file"
+if [[ -f "$stats_file" || "$FORCE_COUNTDOWN" == true ]]; then
+    if [[ -f "$stats_file" ]]; then
+        read -r p_rx p_tx p_msg_id < "$stats_file"
+    else
+        p_rx=$rx
+        p_tx=$tx
+        p_msg_id=""
+    fi
 
     echo "Previous Values" >> "$log"
     echo "p_rx: $p_rx p_tx: $p_tx" >> "$log"
@@ -206,7 +219,7 @@ if [[ -f "$stats_file" ]]; then
     echo -e "t_rx: $t_rx t_tx: $t_tx\n" >> "$log"
     
     # --- IDLE CHECK ---
-    if [[ "$rx" -le "$t_rx" && "$tx" -le "$t_tx" ]]; then
+    if [[ "$FORCE_COUNTDOWN" == true || ( "$rx" -le "$t_rx" && "$tx" -le "$t_tx" ) ]]; then
         
         # --- CHECK IF SHUTDOWN IS ALLOWED ---
         if [[ "$scrub" -eq 0 ]] && [[ "$smart_running" -eq 0 ]]; then

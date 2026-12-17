@@ -197,8 +197,9 @@ TrueNAS startup task if that behavior is desired.
 activity and TrueNAS jobs, communicates with the configured Telegram chat,
 and manages the idle-shutdown countdown and postpone actions. It expects a
 numeric first argument used as its network-counter change threshold. The bot's
-`/inactivityshutdown` command invokes this script with its own configured
-threshold argument.
+`/inactivityshutdown` command starts the countdown in forced mode, so it does
+not require an existing network-counter baseline or a low-traffic check.
+Scheduled invocations continue to use the network-counter threshold.
 
 `telegram_bot/shutdown-tapo_timer/shutdown-tapo_timer.sh` sets a hardware
 countdown on the Tapo device, waits the configured grace period, and then
