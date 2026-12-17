@@ -38,6 +38,7 @@ RUN_DIR="$BOT_DIR/run"
 mkdir -p "$RUN_DIR" && chmod 700 "$RUN_DIR"
 OFFSET_FILE="$RUN_DIR/tg_offset.txt"
 APPS_UPDATE_PENDING_FILE="$RUN_DIR/apps_update_pending.pid"
+TORRENT_SILENCE_FILE="$RUN_DIR/torrent_silence_until"
 
 # Recupera l'offset del vecchio script, per non rieseguire comandi gia' gestiti (es. /reboot)
 #OLD_OFFSET_FILE="$SCRIPTS_DIR/telegram_bot/tg_offset.txt"

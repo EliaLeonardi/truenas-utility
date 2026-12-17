@@ -28,6 +28,12 @@ if ! source "$BOT_DIR/lib/telegram.sh"; then
     echo "Failed to load the Telegram library" >&2
     exit 1
 fi
+if ! source "$BOT_DIR/lib/torrent_silence.sh"; then
+    echo "Failed to load the torrent silence library" >&2
+    exit 1
+fi
+
+TORRENT_SILENCE_FILE="$BOT_DIR/run/torrent_silence_until"
 
 COMPLETED_NAME="${1:-}"
 COMPLETED_BYTES="${2:-0}"
@@ -113,7 +119,18 @@ MSG_TEXT="✅ <b>Download Completed:</b>
 📋 <b>Torrent Queue Status:</b>
 $TORRENT_LIST"
 
-if ! MESSAGE_ID=$(tg_send "$CHAT_ID" "$MSG_TEXT" '[]' false) ||
+QUIET_NOTIFICATION=false
+if torrent_silence_is_active "$TORRENT_SILENCE_FILE"; then
+    QUIET_NOTIFICATION=true
+else
+    SILENCE_STATUS=$?
+    if (( SILENCE_STATUS > 1 )); then
+        echo "Unable to check torrent notification silence state" >&2
+        exit 1
+    fi
+fi
+
+if ! MESSAGE_ID=$(tg_send "$CHAT_ID" "$MSG_TEXT" '[]' "$QUIET_NOTIFICATION") ||
     [[ -z "$MESSAGE_ID" || "$MESSAGE_ID" == "null" ]]; then
     echo "Failed to send the Telegram notification" >&2
     exit 1

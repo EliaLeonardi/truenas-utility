@@ -173,6 +173,7 @@ Supported commands:
 | `/apps` | Show TrueNAS application status. |
 | `/appsupdate` | Review available application updates and ask for confirmation before installing. |
 | `/torrentstatus` | Browse, pause/start, reprioritize, or remove qBittorrent torrents. Removing torrent data requires explicit confirmation. |
+| `/silenttorrent` | Choose a silence period, in 30-minute increments up to 6 hours, for completed-torrent notifications only. Cancel it early with the “Cancel active silence” button; the setting is cleared after a NAS restart. |
 | `/speedtest` | Run Ookla Speedtest and report the result. |
 | `/renewcert` | Ask for confirmation before forcing certificate renewal. |
 | `/inactivityshutdown` | Start the inactivity shutdown workflow. |

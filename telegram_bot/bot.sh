@@ -4,6 +4,7 @@ BOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 source "$BOT_DIR/config.sh"
 source "$BOT_DIR/lib/telegram.sh"
+source "$BOT_DIR/lib/torrent_silence.sh"
 
 #loading bot funtionality
 for module in "$BOT_DIR"/modules/*.sh; do source "$module"; done
@@ -44,6 +45,7 @@ handle_update() {
             apps_update_*) apps_update_callback ;;
             shell_*)       shell_callback ;;
             cert_manual_*) certificate_callback ;;
+            torrent_silence\|*) torrent_silence_callback ;;
             *)             torrent_callback ;;
         esac
     # Route text as shell input when a shell session is waiting for it.
@@ -54,6 +56,7 @@ handle_update() {
         case "$MESSAGE_TEXT" in
             /shell*)              shell_command ;;
             /torrentstatus*)      torrent_command ;;
+            /silenttorrent|/silenttorrent@*) torrent_silence_command ;;
             /appsupdate*) apps_update_command ;;
             /apps*)               apps_command ;;
             /renewcert*)          certificate_command ;;

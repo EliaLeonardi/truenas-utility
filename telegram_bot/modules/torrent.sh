@@ -131,6 +131,86 @@ torrent_command() {
     SESSION_ACTIVE=true
 }
 
+torrent_silence_command() {
+    local keyboard message_id
+    keyboard=$(jq -cn '
+      [range(1; 13) |
+        . as $interval |
+        ($interval * 30) as $minutes |
+        {
+          text: (
+            if $minutes == 30 then "30 minutes"
+            elif $minutes % 60 == 0 then
+              "\($minutes / 60) " + (if $minutes == 60 then "hour" else "hours" end)
+            else
+              "\($minutes / 60 | floor) hour and 30 minutes"
+            end
+          ),
+          callback_data: "torrent_silence|\($minutes * 60)"
+        }
+      ] as $options |
+      [range(0; ($options | length); 2) as $index | $options[$index:($index + 2)]] +
+      [
+        [{"text": "Cancel active silence", "callback_data": "torrent_silence|clear"}],
+        [{"text": "Close", "callback_data": "torrent_silence|cancel"}]
+      ]
+    ') || {
+        echo "Unable to create torrent silence duration menu" >&2
+        return 1
+    }
+    message_id=$(tg_send "$MSG_CHAT_ID" \
+        "How long would you like to silence completed-torrent notifications? (up to 6 hours)" \
+        "$keyboard") || {
+        echo "Unable to send torrent silence duration menu" >&2
+        return 1
+    }
+    if [[ -z "$message_id" || "$message_id" == "null" ]]; then
+        echo "Telegram did not return a message ID for the torrent silence menu" >&2
+        return 1
+    fi
+}
+
+torrent_silence_callback() {
+    local duration=${CALLBACK_DATA#*|} expires_at confirmation
+
+    if [[ "$duration" == "clear" ]]; then
+        if ! torrent_silence_clear "$TORRENT_SILENCE_FILE"; then
+            answer_cb "$CALLBACK_ID" "Unable to cancel the silence setting." true
+            return 1
+        fi
+
+        answer_cb "$CALLBACK_ID"
+        tg_edit "$CB_CHAT_ID" "$CB_MSG_ID" \
+            "Silence cancelled. Completed-torrent notifications will be sent normally."
+        return
+    fi
+
+    if [[ "$duration" == "cancel" ]]; then
+        answer_cb "$CALLBACK_ID"
+        tg_edit "$CB_CHAT_ID" "$CB_MSG_ID" "Operation cancelled."
+        return
+    fi
+
+    if [[ ! "$duration" =~ ^[0-9]+$ ]] ||
+        (( duration < 1800 || duration > 21600 || duration % 1800 != 0 )); then
+        answer_cb "$CALLBACK_ID" "Invalid duration." true
+        return 1
+    fi
+
+    if ! torrent_silence_set "$TORRENT_SILENCE_FILE" "$duration"; then
+        answer_cb "$CALLBACK_ID" "Unable to save the silence setting." true
+        return 1
+    fi
+
+    expires_at=$(date -d "@$(($(date +%s) + duration))" '+%H:%M') || {
+        answer_cb "$CALLBACK_ID" "The setting was saved, but I couldn't calculate its expiration time." true
+        return 1
+    }
+    confirmation="🔕 Completed-torrent notifications silenced for $((duration / 60)) minutes (until $expires_at)."
+    answer_cb "$CALLBACK_ID"
+    tg_edit "$CB_CHAT_ID" "$CB_MSG_ID" "$confirmation"
+}
+
 torrent_callback() {
     if [[ "$SESSION_ACTIVE" != true || "$CB_MSG_ID" != "$ACTIVE_MSG_ID" ]]; then
         answer_cb "$CALLBACK_ID" "Session expired or invalid. Please send /torrentstatus" true
