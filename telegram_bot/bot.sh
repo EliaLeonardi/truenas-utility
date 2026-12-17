@@ -24,6 +24,55 @@ is_authorized() {
 # Use printf and a pipe instead of a here-string to avoid writing sensitive input to a temporary file.
 field() { printf '%s' "$UPDATE" | jq -r "$1 // empty"; }
 
+inactivity_shutdown_callback() {
+    local active_file="$RUN_DIR/inactivity_shutdown_active"
+    local active_pid active_message_id active_boot_id current_boot_id
+    local callback_file temp_file
+
+    case "$CALLBACK_DATA" in
+        skip_updates|update_now|cancel_shutdown|ask_shutdown_now|confirm_yes|confirm_no|ask_schedule|schedule_back|sched_*) ;;
+        *)
+            answer_cb "$CALLBACK_ID" "This inactivity shutdown action is not supported." true
+            return 1
+            ;;
+    esac
+
+    if [[ ! -r "$active_file" ]]; then
+        answer_cb "$CALLBACK_ID" "This inactivity shutdown prompt has expired." true
+        return 0
+    fi
+
+    IFS=' ' read -r active_pid active_message_id active_boot_id < "$active_file"
+    current_boot_id=$(</proc/sys/kernel/random/boot_id)
+    if [[ ! "$active_pid" =~ ^[0-9]+$ || ! "$active_message_id" =~ ^[0-9]+$ ||
+          "$active_message_id" != "$CB_MSG_ID" || "$active_boot_id" != "$current_boot_id" ]] ||
+        [[ ! -d "/proc/$active_pid" ]]; then
+        answer_cb "$CALLBACK_ID" "This inactivity shutdown prompt has expired." true
+        return 0
+    fi
+
+    if [[ ! "$UPDATE_ID" =~ ^[0-9]+$ ]]; then
+        answer_cb "$CALLBACK_ID" "Unable to process this inactivity shutdown action." true
+        return 1
+    fi
+
+    callback_file="$RUN_DIR/inactivity_shutdown_callback.$active_pid.$UPDATE_ID.json"
+    temp_file=$(mktemp "$RUN_DIR/.inactivity_callback.XXXXXX") || {
+        answer_cb "$CALLBACK_ID" "Unable to process this inactivity shutdown action." true
+        return 1
+    }
+    if ! jq -cn --arg data "$CALLBACK_DATA" --arg sender "$SENDER_ID" \
+        --arg message_id "$CB_MSG_ID" \
+        '{data: $data, sender: $sender, message_id: $message_id}' > "$temp_file" ||
+        ! mv -f -- "$temp_file" "$callback_file"; then
+        rm -f -- "$temp_file"
+        answer_cb "$CALLBACK_ID" "Unable to process this inactivity shutdown action." true
+        return 1
+    fi
+
+    answer_cb "$CALLBACK_ID" "Applying your choice."
+}
+
 handle_update() {
     # Get the sender ID from either a message or callback update.
     SENDER_ID=$(field '.message.from.id // .callback_query.from.id')
@@ -38,6 +87,7 @@ handle_update() {
     CALLBACK_ID=$(field '.callback_query.id')
     CB_CHAT_ID=$(field '.callback_query.message.chat.id')
     CB_MSG_ID=$(field '.callback_query.message.message_id')
+    UPDATE_ID=$(field '.update_id')
 
     # Route callback buttons to the appropriate handler.
     if [[ -n "$CALLBACK_DATA" ]]; then
@@ -46,6 +96,7 @@ handle_update() {
             shell_*)       shell_callback ;;
             cert_manual_*) certificate_callback ;;
             torrent_silence\|*) torrent_silence_callback ;;
+            skip_updates|update_now|cancel_shutdown|ask_shutdown_now|confirm_yes|confirm_no|ask_schedule|schedule_back|sched_*) inactivity_shutdown_callback ;;
             *)             torrent_callback ;;
         esac
     # Route text as shell input when a shell session is waiting for it.

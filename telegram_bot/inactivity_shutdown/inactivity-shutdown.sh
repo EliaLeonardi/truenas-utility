@@ -15,6 +15,7 @@ mkdir -p "$INACTIVITY_SHUTDOWN_LOG_DIR"
 log="$INACTIVITY_SHUTDOWN_LOG_DIR/idle.log"
 stats_file="$INACTIVITY_SHUTDOWN_LOG_DIR/nas_stats.log"
 next_check_file="$INACTIVITY_SHUTDOWN_LOG_DIR/next_check.ts"   # epoch del prossimo controllo scelto
+CALLBACK_ACTIVE_FILE="$RUN_DIR/inactivity_shutdown_active"
 
 ### CONFIG ###
 SLEEP_PACKETS="$1"
@@ -34,6 +35,59 @@ if [[ -z "$CHAT_ID" ]]; then
     echo "CHAT_ID or an allowed user ID is required" >&2
     exit 1
 fi
+
+ACTIVE_CALLBACK_MESSAGE_ID=""
+
+set_inactivity_callback_message() {
+    local message_id=$1 boot_id temp_file
+    [[ "$message_id" =~ ^[0-9]+$ ]] || return 1
+    boot_id=$(</proc/sys/kernel/random/boot_id)
+    temp_file=$(mktemp "$CALLBACK_ACTIVE_FILE.XXXXXX") || return 1
+    if ! printf '%s %s %s\n' "$$" "$message_id" "$boot_id" > "$temp_file" ||
+        ! chmod 644 "$temp_file" ||
+        ! mv -f -- "$temp_file" "$CALLBACK_ACTIVE_FILE"; then
+        rm -f -- "$temp_file"
+        return 1
+    fi
+    ACTIVE_CALLBACK_MESSAGE_ID="$message_id"
+}
+
+clear_inactivity_callback_message() {
+    local active_pid
+    if [[ -r "$CALLBACK_ACTIVE_FILE" ]]; then
+        read -r active_pid _ < "$CALLBACK_ACTIVE_FILE"
+        [[ "$active_pid" == "$$" ]] && rm -f -- "$CALLBACK_ACTIVE_FILE"
+    fi
+    ACTIVE_CALLBACK_MESSAGE_ID=""
+}
+
+take_queued_inactivity_callback() {
+    local callback_file claimed_file payload message_id
+    for callback_file in "$RUN_DIR/inactivity_shutdown_callback.$$."*.json; do
+        [[ -f "$callback_file" ]] || continue
+        claimed_file="${callback_file%.json}.processing"
+        [[ ! -e "$claimed_file" ]] || continue
+        mv -- "$callback_file" "$claimed_file" 2>/dev/null || continue
+        payload=$(<"$claimed_file")
+        rm -f -- "$claimed_file"
+        message_id=$(jq -r '.message_id // empty' <<< "$payload")
+        [[ "$message_id" == "$ACTIVE_CALLBACK_MESSAGE_ID" ]] || continue
+        CB_DATA=$(jq -r '.data // empty' <<< "$payload")
+        CB_SENDER=$(jq -r '.sender // empty' <<< "$payload")
+        CB_ID=""
+        [[ -n "$CB_DATA" ]] && return 0
+    done
+    return 1
+}
+
+inactivity_callback_cleanup() {
+    local callback_file
+    clear_inactivity_callback_message
+    for callback_file in "$RUN_DIR/inactivity_shutdown_callback.$$."*; do
+        [[ -f "$callback_file" ]] && rm -f -- "$callback_file"
+    done
+}
+trap inactivity_callback_cleanup EXIT
 
 is_authorized_callback() {
     local sender_id=$1 allowed normalized
@@ -183,11 +237,14 @@ if [[ -f "$stats_file" ]]; then
                 UPDATE_MSG_INIT="📦 <b>TrueNAS App Updates</b>\nUpdates available for:$APP_LIST\n\nStarting updates in <b>$TIME_STR_U</b>... ⏳"
                 UPDATE_PAYLOAD=$(jq -n --arg cid "$CHAT_ID" --arg txt "$(echo -e "$UPDATE_MSG_INIT")" --argjson kb "$UPDATE_KEYBOARD" '{chat_id: $cid, text: $txt, parse_mode: "HTML", reply_markup: $kb}')
                 
-                UPDATE_SEND_RES=$(curl -s -X POST "https://api.telegram.org/bot$TOKEN/sendMessage" -H "Content-Type: application/json" -d "$UPDATE_PAYLOAD")
-                UPDATE_MSG_ID=$(echo "$UPDATE_SEND_RES" | jq -r '.result.message_id // empty')
-                
                 OFFSET=$(curl -s "https://api.telegram.org/bot$TOKEN/getUpdates" | jq '.result[-1].update_id // 0')
                 OFFSET=$((OFFSET + 1))
+                UPDATE_SEND_RES=$(curl -s -X POST "https://api.telegram.org/bot$TOKEN/sendMessage" -H "Content-Type: application/json" -d "$UPDATE_PAYLOAD")
+                UPDATE_MSG_ID=$(echo "$UPDATE_SEND_RES" | jq -r '.result.message_id // empty')
+                if ! set_inactivity_callback_message "$UPDATE_MSG_ID"; then
+                    echo "[$(date '+%H:%M:%S')] Unable to register the app update prompt for callbacks" >> "$log"
+                fi
+                
                 SKIP_UPDATE=0
                 UPDATE_COUNTER=0
                 
@@ -239,13 +296,16 @@ if [[ -f "$stats_file" ]]; then
                             CB_DATA=$(echo "$RESPONSE" | jq -r '.result[-1].callback_query.data // empty')
                             CB_ID=$(echo "$RESPONSE" | jq -r '.result[-1].callback_query.id // empty')
                             CB_SENDER=$(echo "$RESPONSE" | jq -r '.result[-1].callback_query.from.id // empty')
+                            if [[ -z "$CB_DATA" ]]; then
+                                take_queued_inactivity_callback
+                            fi
                             
                             if [ -n "$CB_DATA" ]; then
                                 if ! is_authorized_callback "$CB_SENDER"; then
-                                    answer_cb "$CB_ID" "Unauthorized." true
+                                    [[ -n "$CB_ID" ]] && answer_cb "$CB_ID" "Unauthorized." true
                                     continue
                                 fi
-                                answer_cb "$CB_ID"
+                                [[ -n "$CB_ID" ]] && answer_cb "$CB_ID"
                                 
                                 if [ "$CB_DATA" == "skip_updates" ]; then
                                     SKIP_UPDATE=1
@@ -260,6 +320,7 @@ if [[ -f "$stats_file" ]]; then
                         sleep 1
                     done
                 done
+                clear_inactivity_callback_message
                 
                 if (( APPS_UPDATE_CONFIRMATION_PENDING )); then
                     tg_edit "$CHAT_ID" "$UPDATE_MSG_ID" "⏸️ <b>Shutdown postponed</b>
@@ -317,8 +378,13 @@ Select an option below:"
             PAYLOAD=$(jq -n --arg cid "$CHAT_ID" --arg txt "$MSG_INIT" --argjson kb "$KEYBOARD_DEFAULT" \
             '{chat_id: $cid, text: $txt, parse_mode: "Markdown", reply_markup: $kb}')
 
+            OFFSET=$(curl -s "https://api.telegram.org/bot$TOKEN/getUpdates" | jq '.result[-1].update_id // 0')
+            OFFSET=$((OFFSET + 1))
             SEND_RES=$(curl -s -X POST "https://api.telegram.org/bot$TOKEN/sendMessage" -H "Content-Type: application/json" -d "$PAYLOAD")
             MAIN_MSG_ID=$(echo "$SEND_RES" | jq '.result.message_id')
+            if ! set_inactivity_callback_message "$MAIN_MSG_ID"; then
+                echo "[$(date '+%H:%M:%S')] Unable to register the shutdown prompt for callbacks" >> "$log"
+            fi
 
             if apps_update_confirmation_pending; then
                 tg_edit "$CHAT_ID" "$MAIN_MSG_ID" "⏸️ *Shutdown postponed.* An app update confirmation is pending."
@@ -326,8 +392,6 @@ Select an option below:"
                 echo "$rx $tx" > "$stats_file"
                 exit 0
             fi
-            OFFSET=$(curl -s "https://api.telegram.org/bot$TOKEN/getUpdates" | jq '.result[-1].update_id // 0')
-            OFFSET=$((OFFSET + 1))
 
             CANCELLED=0
             NEXT_CHECK_TS=""
@@ -405,13 +469,16 @@ Select an option below:"
                         CB_DATA=$(echo "$RESPONSE" | jq -r '.result[-1].callback_query.data // empty')
                         CB_ID=$(echo "$RESPONSE" | jq -r '.result[-1].callback_query.id // empty')
                         CB_SENDER=$(echo "$RESPONSE" | jq -r '.result[-1].callback_query.from.id // empty')
+                        if [[ -z "$CB_DATA" ]]; then
+                            take_queued_inactivity_callback
+                        fi
 
                         if [ -n "$CB_DATA" ]; then
                             if ! is_authorized_callback "$CB_SENDER"; then
-                                answer_cb "$CB_ID" "Unauthorized." true
+                                [[ -n "$CB_ID" ]] && answer_cb "$CB_ID" "Unauthorized." true
                                 continue
                             fi
-                            answer_cb "$CB_ID"
+                            [[ -n "$CB_ID" ]] && answer_cb "$CB_ID"
 
                             if [ "$CB_DATA" == "cancel_shutdown" ]; then
                                 CANCELLED=1
@@ -445,6 +512,7 @@ Select an option below:"
                     sleep 1 
                 done
             done
+            clear_inactivity_callback_message
 
             if (( APPS_UPDATE_CONFIRMATION_PENDING )); then
                 tg_edit "$CHAT_ID" "$MAIN_MSG_ID" "⏸️ *Shutdown postponed.* An app update confirmation is pending."
